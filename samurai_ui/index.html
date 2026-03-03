@@ -1,0 +1,145 @@
+<!doctype html>
+<html>
+<head>
+<meta charset='utf-8'>
+<meta name='viewport' content='width=device-width, initial-scale=1'>
+<title>Jarvis — Samurai</title>
+<style>
+:root{--black:#0a0a0a;--red:#ff2a2a;--gold:#f7c744;--white:#f0f0f0;--muted:#a1a1a1;--stroke:rgba(255,255,255,.12)}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:radial-gradient(1000px 700px at 85% 10%, rgba(247,199,68,.18), transparent 60%),linear-gradient(#0b0b0f,#0a0a0a 50%, #050505);color:var(--white);font-family:Segoe UI,system-ui,sans-serif;overflow:hidden}
+body::before{content:'';position:fixed;inset:0;background:url('bg.jpg') center/cover no-repeat;opacity:.25;filter:blur(6px);pointer-events:none}
+.container{display:grid;grid-template-columns: 300px 1fr;gap:12px;height:100vh;max-height:100vh;padding:12px;overflow:hidden}
+.panel{background:rgba(255,255,255,.04);border:1px solid var(--stroke);border-radius:12px;min-height:0}
+.left{padding:14px;display:flex;flex-direction:column}
+.h1{font-size:22px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);text-shadow:0 0 12px rgba(247,199,68,.5)}
+.clock{font-size:12px;color:var(--muted);margin:6px 0 12px}
+.section{margin:10px 0}
+.section-title{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.18em;margin:0 0 6px}
+.row{display:flex;gap:8px;align-items:center}
+.input{flex:1;padding:10px 12px;border-radius:10px;border:1px solid var(--stroke);background:rgba(255,255,255,.06);color:var(--white)}
+.btn{padding:10px 14px;border-radius:10px;border:1px solid var(--stroke);background:linear-gradient(135deg, var(--red), var(--gold));color:#101010;font-weight:700;cursor:pointer;white-space:nowrap}
+.right{display:flex;flex-direction:column;padding:14px;min-height:0}
+.feed{flex:1;min-height:0;overflow:auto;padding-right:6px}
+.feed::-webkit-scrollbar{width:0}
+.msg{max-width:80%;padding:10px 12px;margin:6px 0;border-radius:10px;border:1px solid var(--stroke)}
+.me{margin-left:auto;background:rgba(247,199,68,.12)}
+.bot{background:rgba(255,42,42,.12)}
+.composer{display:flex;gap:8px;margin-top:8px}
+.drag{position:absolute;inset:0 0 auto 0;height:28px;-webkit-app-region: drag}
+.close{position:absolute;top:6px;right:10px;padding:6px 10px;border-radius:6px;border:1px solid var(--stroke);background:linear-gradient(135deg, var(--gold), var(--red));cursor:pointer}
+.chips{display:none} /* old chips hidden */
+</style>
+</head>
+<body>
+<div class='drag'></div>
+<button class='close' id='close'>×</button>
+<div class='container'>
+  <aside class='panel left'>
+    <div class='h1'>Jarvis</div>
+    <div class='clock' id='clock'></div>
+
+    <div class='section'>
+      <div class='section-title'>Modes</div>
+      <div class='row'>
+        <input id='modeInput' class='input' placeholder="coding mode / study mode / chill mode" value=''>
+        <button id='activateMode' class='btn'>Activate</button>
+      </div>
+    </div>
+
+    <div class='section'>
+      <div class='section-title'>Quick Apps</div>
+      <div id='quick' class='chips'></div>
+    </div>
+
+    <div class='section'>
+      <div class='section-title'>Open anything</div>
+      <div class='row'>
+        <input id='openInput' class='input' placeholder='chrome / notepad / calc / edge' value=''>
+        <button id='openBtn' class='btn'>Open</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class='panel right'>
+    <div id='feed' class='feed'></div>
+    <div class='composer'>
+      <input id='msg' class='input' placeholder="Type a message… (try: 'joke', 'time', 'open chrome')" value=''>
+      <button id='send' class='btn'>Send</button>
+    </div>
+  </main>
+</div>
+<script>
+const feed = document.getElementById('feed');
+const msg = document.getElementById('msg');
+const send = document.getElementById('send');
+const clock = document.getElementById('clock');
+const openInput = document.getElementById('openInput');
+const openBtn = document.getElementById('openBtn');
+const quickWrap = document.getElementById('quick');
+const modeInput = document.getElementById('modeInput');
+const activateMode = document.getElementById('activateMode');
+
+function tick(){ const d=new Date(); clock.textContent = d.toLocaleString(); }
+setInterval(tick, 1000); tick();
+
+function push(role, text){
+  const div = document.createElement('div');
+  div.className = `msg ${role}`;
+  div.textContent = text;
+  feed.appendChild(div); feed.scrollTop = feed.scrollHeight;
+}
+
+async function callAPI(name, payload){
+  if (window.pywebview && window.pywebview.api && typeof window.pywebview.api[name] === 'function'){
+    return await window.pywebview.api[name](payload);
+  }
+  const res = await fetch(`/api/${name}`,{method:'POST',headers:{'Content-Type':'application/json'},body: JSON.stringify(payload ?? {})});
+  const data = await res.json();
+  return data.result;
+}
+
+async function refreshLists(){
+  const info = await callAPI('info', null);
+  // (we keep quick apps hidden, but you can show as chips if needed)
+  quickWrap.innerHTML='';
+  info.quick.forEach(q=>{
+    const b=document.createElement('button'); b.className='chips'; b.textContent=q;
+    b.onclick = async ()=>{ const r=await callAPI('open', q); push('bot', `🤖 ${r}`); };
+    quickWrap.appendChild(b);
+  });
+}
+
+send.onclick = async ()=>{
+  const text = msg.value.trim(); if(!text) return; msg.value=''; push('me', text);
+  if(/^\s*(open|start)\s+/i.test(text)){
+    const target = text.replace(/^\s*(open|start)\s+/i,'').trim();
+    const r = await callAPI('open', target); push('bot', `🤖 ${r}`); return;
+  }
+  const r = await callAPI('chat', text); push('bot', `🤖 ${r}`);
+};
+
+openBtn.onclick = async ()=>{
+  const target=openInput.value.trim(); if(!target) return;
+  const r=await callAPI('open', target); push('bot', `🤖 ${r}`);
+};
+
+activateMode.onclick = async ()=>{
+  const m = modeInput.value.trim(); if(!m) return;
+  const r = await callAPI('open', m); push('bot', `🤖 ${r}`);
+};
+
+// Close button (works in both modes)
+document.getElementById('close').onclick = async ()=>{
+  try{
+    if (window.pywebview && window.pywebview.api && window.pywebview.api.close){ await window.pywebview.api.close(); }
+    else { window.close(); }
+  }catch(e){ window.close(); }
+};
+
+push('bot', "Hello! I'm your friendly Jarvis. Type below.");
+refreshLists();
+</script>
+</body>
+</html>
